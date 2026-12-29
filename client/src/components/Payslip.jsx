@@ -6,8 +6,8 @@
 // the printed page and the exported PDF are pixel-identical and do not
 // depend on any external CDN being reachable at print time.
 
-import React, { useMemo, useState } from 'react';
-import { X, Printer, Download, Share2, Loader2 } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { X, Printer, Download, Share2 } from 'lucide-react';
 import { formatCurrency, parseLocalDate } from '../utils/helpers';
 import { SIGNATURE_DATA_URI } from '../assets/signature';
 import FitToWidth from './FitToWidth';
@@ -379,7 +379,6 @@ export const PayslipDocument = ({ data = {}, companyProfile = {}, appSettings = 
 
 /** Modal wrapper with Print / PDF / WhatsApp actions. */
 const PayslipModal = ({ data, onClose, companyProfile = {}, appSettings = {}, toast = () => {} }) => {
-  const [busy, setBusy] = useState(false);
   if (!data) return null;
 
   const pay = computePayroll(data);
@@ -388,59 +387,19 @@ const PayslipModal = ({ data, onClose, companyProfile = {}, appSettings = {}, to
     (data.payPeriod || data.date || '').slice(0, 7)
   }.pdf`;
 
-  const handleDownloadPDF = async () => {
-    setBusy(true);
-    try {
-      const { default: html2pdf } = await import('html2pdf.js');
-      const source = document.getElementById('salary-slip-printable');
-      if (!source) throw new Error('Payslip content not found.');
+  // "Save as PDF" goes through the browser's print engine, the same path as
+  // Print. html2canvas produced a BLANK file whenever its source element sat
+  // outside the viewport - and this one was cloned off-screen at
+  // left:-10000px, which is exactly that case. The native engine also gives
+  // selectable vector text and drops a 669KB dependency from the bundle.
+  const handleSavePdf = () => handlePrint();
 
-      // Render an off-screen clone at true A4 width so the capture is not
-      // affected by the modal's scroll container or responsive scaling.
-      const wrapper = document.createElement('div');
-      wrapper.style.cssText =
-        `position:fixed;left:-10000px;top:0;width:${A4_WIDTH_PX}px;background:#fff;z-index:-1;`;
-      const style = document.createElement('style');
-      style.textContent = PAYSLIP_CSS;
-      wrapper.appendChild(style);
-      wrapper.appendChild(source.cloneNode(true));
-      document.body.appendChild(wrapper);
-
-      // The clone's images start decoding from scratch; html2canvas would
-      // otherwise snapshot before the signature appears.
-      await Promise.all([...wrapper.querySelectorAll('img')].map((img) =>
-        img.complete ? Promise.resolve()
-          : new Promise((res) => { img.onload = img.onerror = res; setTimeout(res, 3000); })));
-
-      try {
-        await html2pdf()
-          .set({
-            margin: [8, 8, 8, 8],
-            filename,
-            image: { type: 'jpeg', quality: 0.98 },
-            html2canvas: { scale: 2, useCORS: true, logging: false, windowWidth: A4_WIDTH_PX },
-            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-            pagebreak: { mode: ['avoid-all', 'css'] },
-          })
-          .from(wrapper)
-          .save();
-        toast('Payslip PDF downloaded.', 'success');
-      } finally {
-        document.body.removeChild(wrapper);
-      }
-    } catch (err) {
-      console.error('Payslip PDF export failed:', err);
-      toast('PDF export failed. Use Print → Save as PDF instead.', 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const handlePrint = () => {
     const source = document.getElementById('salary-slip-printable');
     if (!source) return toast('Payslip content not found.', 'error');
     const win = window.open('', '_blank', 'width=900,height=1000');
-    if (!win) return toast('Please allow pop-ups to print the payslip.', 'warning');
+    if (!win) return toast('Please allow pop-ups to save or print the payslip.', 'warning');
     win.document.write(
       `<!DOCTYPE html><html><head><meta charset="utf-8"/>` +
         `<title>Payslip — ${data.employeeName || ''} — ${period}</title>` +
@@ -525,12 +484,10 @@ const PayslipModal = ({ data, onClose, companyProfile = {}, appSettings = {}, to
 
         <div className="px-4 sm:px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap gap-2 sm:gap-3 flex-shrink-0">
           <button
-            onClick={handleDownloadPDF}
-            disabled={busy}
+            onClick={handleSavePdf}
             className="flex-1 min-w-[130px] bg-slate-900 text-white py-3 rounded-xl font-bold text-sm hover:bg-slate-800 disabled:opacity-60 transition-colors flex justify-center items-center gap-2 shadow-sm"
           >
-            {busy ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
-            {busy ? 'Preparing…' : 'Download PDF'}
+            <Download size={16} /> Save as PDF
           </button>
           <button
             onClick={handlePrint}
