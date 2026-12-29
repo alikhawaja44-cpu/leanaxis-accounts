@@ -1,0 +1,61 @@
+name: Build and deploy to GitHub Pages
+
+# Pushing source to main now publishes the site automatically.
+# The old routine - build locally, delete the stale assets folder on gh-pages,
+# re-upload by hand - was the step most likely to go wrong.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install dependencies
+        working-directory: client
+        run: npm ci
+
+      - name: Check for undefined variables before shipping
+        working-directory: client
+        run: npm run lint
+
+      - name: Build
+        working-directory: client
+        env:
+          VITE_API_URL: ${{ vars.VITE_API_URL || 'https://leanaxis-accounts.onrender.com/api' }}
+        run: npm run build
+
+      # logo.png lives on gh-pages, not in the source tree. Carry the published
+      # one across so a deploy never drops it. Never fails the build.
+      - name: Preserve the published logo
+        run: curl -fsSL --retry 2 https://alikhawaja44-cpu.github.io/leanaxis-accounts/logo.png -o client/dist/logo.png || true
+
+      # Plain git, no third-party action: a deploy pipeline is a poor place for
+      # a supply-chain dependency. Force-push replaces the branch wholesale, so
+      # stale asset files cannot accumulate.
+      - name: Publish to gh-pages
+        working-directory: client/dist
+        run: |
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Deploy ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" HEAD:gh-pages
