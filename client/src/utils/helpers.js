@@ -217,59 +217,72 @@ export function exportToCSV(data, filename) {
 // Print helper
 export function printDocument(elementId, title) {
   const el = document.getElementById(elementId);
-  if (!el) return;
-  const win = window.open('', '_blank', 'width=900,height=700');
+  if (!el) {
+    console.error(`printDocument: #${elementId} not found`);
+    return false;
+  }
+  const win = window.open('', '_blank', 'width=900,height=1000');
+  // Pop-up blocked: report it instead of failing silently.
+  if (!win) return false;
+
+  const styles = Array.from(document.styleSheets)
+    .map((ss) => {
+      try { return Array.from(ss.cssRules).map((r) => r.cssText).join('\n'); }
+      catch (e) { return ''; }
+    })
+    .filter(Boolean)
+    .map((css) => `<style>${css}</style>`)
+    .join('');
+
   win.document.write(`
     <!DOCTYPE html>
     <html>
       <head>
+        <meta charset="utf-8" />
         <title>${title}</title>
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
         <style>
           * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-          body { font-family: 'Inter', sans-serif; margin: 0; padding: 20px; }
+          body { font-family: 'Inter', system-ui, sans-serif; margin: 0; padding: 20px; }
           @media print { body { padding: 0; } }
         </style>
-        ${Array.from(document.styleSheets)
-          .map(ss => {
-            try {
-              return Array.from(ss.cssRules).map(r => r.cssText).join('\n');
-            } catch (e) { return ''; }
-          })
-          .filter(Boolean)
-          .map(css => `<style>${css}</style>`)
-          .join('')}
+        ${styles}
       </head>
       <body>${el.innerHTML}</body>
     </html>
   `);
   win.document.close();
-  setTimeout(() => { win.focus(); win.print(); win.close(); }, 500);
+
+  // Wait for every image to decode before opening the dialog, or signatures
+  // and logos print as blank gaps. Never close the window ourselves: Chrome's
+  // print preview is asynchronous and closing it cancels the job.
+  let printed = false;
+  const go = () => {
+    if (printed) return;
+    printed = true;
+    try { win.focus(); win.print(); } catch (e) { /* user cancelled */ }
+  };
+  const pending = Array.from(win.document.images).filter((i) => !i.complete);
+  if (pending.length === 0) {
+    setTimeout(go, 200);
+  } else {
+    let left = pending.length;
+    pending.forEach((i) => { i.onload = i.onerror = () => { if (--left === 0) setTimeout(go, 150); }; });
+    setTimeout(go, 3000);
+  }
+  return true;
 }
 
 // PDF download helper
 export async function downloadElementAsPDF(elementId, filename) {
-  const el = document.getElementById(elementId);
-  if (!el) {
-    console.error(`downloadElementAsPDF: #${elementId} not found`);
-    return false;
-  }
-  try {
-    const html2pdf = (await import('html2pdf.js')).default;
-    // Must be awaited — otherwise callers resolve before the file is written
-    // and always report failure.
-    await html2pdf().set({
-      margin: 10,
-      filename: filename,
-      image: { type: 'jpeg', quality: 0.98 },
-      html2canvas: { scale: 2, useCORS: true, logging: false },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-    }).from(el).save();
-    return true;
-  } catch (err) {
-    console.error('PDF export failed:', err);
-    return false;
-  }
+  // Uses the browser's own PDF engine via the print dialog rather than
+  // html2canvas.
+  //
+  // html2canvas rasterises the page and silently produced a BLANK file when the
+  // element it was given sat outside the viewport. It also cost 669KB of
+  // bundle, turned text into an unselectable image, and needed hand-rolled
+  // waits for images to decode. The browser already renders PDFs properly:
+  // vector text, real fonts, correct page breaks, and it cannot come out blank.
+  return printDocument(elementId, String(filename || '').replace(/\.pdf$/i, ''));
 }
 
 // Date helpers
