@@ -9,6 +9,7 @@
 import React, { useMemo, useState } from 'react';
 import { X, Printer, Download, Share2, Loader2 } from 'lucide-react';
 import { formatCurrency, parseLocalDate } from '../utils/helpers';
+import { SIGNATURE_DATA_URI } from '../assets/signature';
 import FitToWidth from './FitToWidth';
 import {
   computePayroll,
@@ -89,6 +90,7 @@ export const PAYSLIP_CSS = `
 .ps-signs{display:flex;justify-content:center;margin-top:22px;}
 .ps-sign{width:260px;text-align:center;}
 .ps-sign-line{border-top:1px solid #0f172a;margin-bottom:5px;}
+.ps-sign-img{display:block;height:54px;width:auto;max-width:230px;margin:0 auto -4px;object-fit:contain;}
 .ps-sign-l{font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:1.2px;color:#0f172a;}
 .ps-sign-s{font-size:8.5px;font-weight:600;color:#64748b;margin-top:2px;letter-spacing:.3px;}
 .ps-sign-co{font-size:8.5px;color:#94a3b8;margin-top:1px;}
@@ -341,6 +343,7 @@ export const PayslipDocument = ({ data = {}, companyProfile = {}, appSettings = 
       {/* ── Signatures ─────────────────────────────────────────────── */}
       <div className="ps-signs">
         <div className="ps-sign">
+          <img className="ps-sign-img" src={SIGNATURE_DATA_URI} alt="Authorised signature" />
           <div className="ps-sign-line" />
           <p className="ps-sign-l">Authorised Signatory</p>
           {/* A named signatory supersedes the generic department line. */}
@@ -362,7 +365,7 @@ export const PayslipDocument = ({ data = {}, companyProfile = {}, appSettings = 
 
       <div className="ps-foot">
         <span>
-          This is a computer-generated payslip and is valid without a physical signature.
+          Computer-generated payslip, digitally signed by the authorised signatory.
           Please treat it as confidential.
         </span>
         <span>
@@ -403,6 +406,12 @@ const PayslipModal = ({ data, onClose, companyProfile = {}, appSettings = {}, to
       wrapper.appendChild(source.cloneNode(true));
       document.body.appendChild(wrapper);
 
+      // The clone's images start decoding from scratch; html2canvas would
+      // otherwise snapshot before the signature appears.
+      await Promise.all([...wrapper.querySelectorAll('img')].map((img) =>
+        img.complete ? Promise.resolve()
+          : new Promise((res) => { img.onload = img.onerror = res; setTimeout(res, 3000); })));
+
       try {
         await html2pdf()
           .set({
@@ -442,13 +451,22 @@ const PayslipModal = ({ data, onClose, companyProfile = {}, appSettings = {}, to
     win.document.close();
     win.focus();
     // Wait for the logo to decode before invoking the print dialog.
-    const go = () => { try { win.print(); } catch (e) { /* user cancelled */ } };
-    if (win.document.images.length) {
-      const img = win.document.images[0];
-      img.complete ? setTimeout(go, 150) : (img.onload = img.onerror = () => setTimeout(go, 150));
-      setTimeout(go, 2500); // safety net
+    // Wait for EVERY image, not just the first. It waited only on the logo, so
+    // the signature could still be decoding when the dialog opened and the
+    // payslip printed with a blank signature line.
+    let printed = false;
+    const go = () => {
+      if (printed) return;
+      printed = true;
+      try { win.print(); } catch (e) { /* user cancelled */ }
+    };
+    const pending = [...win.document.images].filter((i) => !i.complete);
+    if (pending.length === 0) {
+      setTimeout(go, 150);
     } else {
-      setTimeout(go, 200);
+      let left = pending.length;
+      pending.forEach((i) => { i.onload = i.onerror = () => { if (--left === 0) setTimeout(go, 150); }; });
+      setTimeout(go, 3000); // safety net if an image never settles
     }
   };
 
