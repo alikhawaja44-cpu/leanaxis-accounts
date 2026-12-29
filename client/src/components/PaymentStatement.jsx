@@ -11,6 +11,7 @@ import { Printer, CreditCard } from 'lucide-react';
 import { formatCurrency, parseLocalDate } from '../utils/helpers';
 import { computePayroll, payPeriodLabel, payPeriodKey } from '../utils/payroll';
 import FitToWidth from './FitToWidth';
+import { SIGNATURE_DATA_URI } from '../assets/signature';
 
 const A4_LANDSCAPE_PX = 1123; // 297mm @ 96dpi
 
@@ -60,6 +61,7 @@ export const STATEMENT_CSS = `
 .st-signs{display:flex;justify-content:center;margin-top:44px;}
 .st-sign{width:260px;text-align:center;}
 .st-sign-line{border-top:1px solid #0f172a;margin-bottom:5px;}
+.st-sign-img{display:block;height:48px;width:auto;max-width:220px;margin:0 auto -4px;object-fit:contain;}
 .st-sign-l{font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:1.2px;color:#0f172a;}
 .st-sign-s{font-size:8.5px;font-weight:600;color:#64748b;margin-top:2px;}
 .st-sign-co{font-size:8px;color:#94a3b8;margin-top:1px;}
@@ -242,6 +244,7 @@ export const PaymentStatementDocument = ({
 
       <div className="st-signs">
         <div className="st-sign">
+          <img className="st-sign-img" src={SIGNATURE_DATA_URI} alt="Authorised signature" />
           <div className="st-sign-line" />
           <p className="st-sign-l">Authorised Signatory</p>
           {companyProfile.signatoryName ? (
@@ -280,7 +283,17 @@ const PaymentStatement = ({ rows = [], companyProfile = {}, periodLabel, toast =
     );
     win.document.close();
     win.focus();
-    setTimeout(() => { try { win.print(); } catch (e) { /* cancelled */ } }, 250);
+    // Wait for the signature to decode, or it prints a blank signature line.
+    let printed = false;
+    const go = () => { if (printed) return; printed = true;
+      try { win.print(); } catch (e) { /* cancelled */ } };
+    const pending = [...win.document.images].filter((i) => !i.complete);
+    if (!pending.length) setTimeout(go, 200);
+    else {
+      let left = pending.length;
+      pending.forEach((i) => { i.onload = i.onerror = () => { if (--left === 0) setTimeout(go, 150); }; });
+      setTimeout(go, 3000);
+    }
   };
 
   return (
